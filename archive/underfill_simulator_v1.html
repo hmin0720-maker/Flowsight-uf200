@@ -1,0 +1,810 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>언더필 유동 시뮬레이터</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: instrument console. Machine + camera views on the left, operator panel on the right,
+   measurement chart and run log below. Amber = epoxy, teal = theory, red = defects. */
+:root {
+  --bg: #E9EDEF;
+  --panel: #FFFFFF;
+  --panel-2: #F4F6F7;
+  --ink: #13202B;
+  --muted: #56636E;
+  --line: #D0D8DC;
+  --amber: #B8700C;
+  --amber-fill: #E9A23B;
+  --teal: #1D6C77;
+  --danger: #B23A2E;
+  --ok: #2E7D4F;
+  --glass: #BFD6DE;
+  --glass-edge: #6F8C99;
+  --metal: #8C9AA3;
+  --metal-dark: #4A5862;
+  --screen: #0F1A21;
+  --screen-ink: #D7E4E8;
+  --font-ui: 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  --font-data: 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+  --r: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E161C; --panel: #15212A; --panel-2: #1B2933; --ink: #E4EBEE; --muted: #94A5AF; --line: #2A3A45;
+    --amber: #F0AE4C; --amber-fill: #E9A23B; --teal: #58B7C2; --danger: #E3705F; --ok: #5DBB83;
+    --glass: #3C5C69; --glass-edge: #7FA3B1; --metal: #5E6E78; --metal-dark: #3A4852; --screen: #070C10; --screen-ink: #D7E4E8;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E161C; --panel: #15212A; --panel-2: #1B2933; --ink: #E4EBEE; --muted: #94A5AF; --line: #2A3A45;
+  --amber: #F0AE4C; --amber-fill: #E9A23B; --teal: #58B7C2; --danger: #E3705F; --ok: #5DBB83;
+  --glass: #3C5C69; --glass-edge: #7FA3B1; --metal: #5E6E78; --metal-dark: #3A4852; --screen: #070C10; --screen-ink: #D7E4E8;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-ui); font-size: 15px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 40px;
+}
+.wrap { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+h1 { font-size: clamp(22px, 3vw, 30px); font-weight: 900; letter-spacing: -0.5px; margin: 0; text-wrap: balance; }
+.sub { color: var(--muted); margin: 4px 0 0; max-width: 62ch; }
+.phases { display: flex; flex-wrap: wrap; gap: 6px; }
+.phase { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: var(--panel); }
+.phase.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.phase.done { color: var(--ink); }
+
+.main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.views { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; min-width: 0; }
+.card-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.card-h h2 { font-size: 14px; font-weight: 700; margin: 0; }
+.tag { font-family: var(--font-data); font-size: 12px; color: var(--muted); }
+canvas { display: block; width: 100%; height: auto; max-width: 100%; }
+#machine { aspect-ratio: 800 / 520; }
+#camera { aspect-ratio: 1 / 1; border-radius: 8px; }
+.cam-wrap { position: relative; }
+
+.panel { display: flex; flex-direction: column; gap: 16px; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); }
+.ctrl { display: flex; flex-direction: column; gap: 6px; }
+.ctrl-top { display: flex; justify-content: space-between; align-items: baseline; }
+.ctrl label, .ctrl .lbl { font-weight: 700; font-size: 14px; }
+.val { font-family: var(--font-data); font-weight: 600; font-size: 18px; font-variant-numeric: tabular-nums; }
+.hint { font-size: 12px; color: var(--muted); }
+input[type=range] { width: 100%; accent-color: var(--amber); height: 28px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg button { font: inherit; font-size: 13px; padding: 8px 4px; border: 0; background: var(--panel-2); color: var(--ink); cursor: pointer; border-left: 1px solid var(--line); }
+.seg button:first-child { border-left: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 700; }
+.seg button:disabled, input:disabled { opacity: 0.55; cursor: not-allowed; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+.predict { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.kv { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; }
+.kv .k { font-size: 12px; color: var(--muted); }
+.kv .v { font-family: var(--font-data); font-weight: 600; font-variant-numeric: tabular-nums; }
+.warn { font-size: 13px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--danger); color: var(--danger); }
+.actions { display: flex; gap: 8px; }
+.btn { font: inherit; font-weight: 700; padding: 11px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); cursor: pointer; }
+.btn.primary { flex: 1; background: var(--amber-fill); border-color: var(--amber-fill); color: #1A1206; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.live { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.live .kv .v { font-size: 20px; }
+.bottom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; }
+#chart { aspect-ratio: 16 / 9; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.sw { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+.tbl-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 7px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+th { color: var(--muted); font-weight: 700; font-size: 12px; }
+th:first-child, td:first-child { text-align: left; }
+td.cond { text-align: left; font-family: var(--font-data); font-size: 12px; }
+.chip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid currentColor; }
+.chip.good { color: var(--ok); } .chip.mid { color: var(--amber); } .chip.bad { color: var(--danger); }
+.empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
+details { font-size: 13px; color: var(--muted); }
+details summary { cursor: pointer; font-weight: 700; color: var(--ink); }
+details ul { margin: 8px 0 0; padding-left: 18px; }
+
+@media (max-width: 1080px) {
+  .main { grid-template-columns: minmax(0, 1fr); }
+  .panel { position: static; }
+  .bottom { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 680px) {
+  .views { grid-template-columns: minmax(0, 1fr); }
+  .live { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>언더필 유동 시뮬레이터</h1>
+      <p class="sub">기판 온도와 주입 압력을 바꾸고 실행하면, 교육용 디스펜서가 예열·도포를 거쳐 유리 다이 아래를 채우는 과정을 보여줍니다. 충전 시간과 보이드는 모세관 유동 모델로 계산합니다.</p>
+    </div>
+    <div class="phases" id="phases" aria-label="장비 동작 단계">
+      <span class="phase" data-p="preheat">예열</span>
+      <span class="phase" data-p="move">니들 이동</span>
+      <span class="phase" data-p="dispense">도포</span>
+      <span class="phase" data-p="flow">모세관 충전</span>
+      <span class="phase" data-p="end">결과</span>
+    </div>
+  </header>
+
+  <div class="main">
+    <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+      <div class="views">
+        <section class="card">
+          <div class="card-h"><h2>장비 측면도</h2><span class="tag" id="machineTag">대기</span></div>
+          <canvas id="machine" width="800" height="520" aria-label="데스크톱 디스펜서의 측면 단면 애니메이션"></canvas>
+        </section>
+        <section class="card">
+          <div class="card-h"><h2>상부 카메라 (투과광)</h2><span class="tag" id="camTag">10 × 10 mm</span></div>
+          <div class="cam-wrap"><canvas id="camera" width="600" height="600" aria-label="유리 다이 아래 언더필 유동 평면 영상"></canvas></div>
+        </section>
+      </div>
+      <section class="card">
+        <div class="live">
+          <div class="kv"><div class="k">경과 시간 (공정)</div><div class="v" id="lvTime">0.0 s</div></div>
+          <div class="kv"><div class="k">충전율</div><div class="v" id="lvFill">0.0 %</div></div>
+          <div class="kv"><div class="k">현재 점도</div><div class="v" id="lvMu">–</div></div>
+          <div class="kv"><div class="k">보이드 (대형 + 미세)</div><div class="v" id="lvVoid">0 + 0</div></div>
+        </div>
+      </section>
+    </div>
+
+    <aside class="panel card" aria-label="공정 조건">
+      <div class="ctrl">
+        <div class="ctrl-top"><label for="temp">기판 온도</label><span class="val" id="tempV">90 °C</span></div>
+        <input type="range" id="temp" min="25" max="150" step="5" value="90">
+        <span class="hint">점도를 바꾸는 가장 강한 변수. 양산 도포 구간은 90–110 °C</span>
+      </div>
+      <div class="ctrl">
+        <div class="ctrl-top"><label for="press">주입 가압</label><span class="val" id="pressV">0.0 kPa</span></div>
+        <input type="range" id="press" min="0" max="20" step="0.5" value="0">
+        <span class="hint" id="pressHint">모세관 압력에 더해지는 보조 압력</span>
+      </div>
+      <div class="ctrl">
+        <span class="lbl" id="gapL">갭 높이</span>
+        <div class="seg" role="group" aria-labelledby="gapL" id="gap">
+          <button type="button" id="gap25" data-v="25">25 μm</button>
+          <button type="button" id="gap50" data-v="50" aria-pressed="true">50 μm</button>
+          <button type="button" id="gap100" data-v="100">100 μm</button>
+        </div>
+      </div>
+      <div class="ctrl">
+        <span class="lbl" id="patL">도포 패턴</span>
+        <div class="seg" role="group" aria-labelledby="patL" id="pat">
+          <button type="button" id="patI" data-v="I" aria-pressed="true">I자 · 1변</button>
+          <button type="button" id="patL2" data-v="L">L자 · 2변</button>
+          <button type="button" id="patU" data-v="U">U자 · 3변</button>
+        </div>
+      </div>
+      <div class="ctrl">
+        <span class="lbl" id="layL">범프 배열</span>
+        <div class="seg" role="group" aria-labelledby="layL" id="lay">
+          <button type="button" id="layN" data-v="none">없음</button>
+          <button type="button" id="layS" data-v="square" aria-pressed="true">정방</button>
+          <button type="button" id="layG" data-v="stagger">엇갈림</button>
+        </div>
+      </div>
+
+      <div class="predict">
+        <div class="kv"><div class="k">점도 μ(T)</div><div class="v" id="pMu">–</div></div>
+        <div class="kv"><div class="k">모세관 압력</div><div class="v" id="pPc">–</div></div>
+        <div class="kv"><div class="k">Washburn 예측</div><div class="v" id="pWash">–</div></div>
+        <div class="kv"><div class="k">겔화 시간</div><div class="v" id="pGel">–</div></div>
+      </div>
+      <div class="warn" id="warn" hidden></div>
+
+      <div class="actions">
+        <button class="btn primary" id="run" type="button">실행</button>
+        <button class="btn" id="stop" type="button" disabled>중지</button>
+      </div>
+    </aside>
+  </div>
+
+  <div class="bottom">
+    <section class="card">
+      <div class="card-h"><h2>충전율 – 시간</h2><span class="tag" id="chartTag">측정 vs 이론</span></div>
+      <canvas id="chart" width="800" height="450" aria-label="충전율 대 시간 그래프, 측정값과 Washburn 이론 곡선"></canvas>
+      <div class="legend">
+        <span><i class="sw" style="background:var(--amber-fill)"></i>시뮬레이션 측정</span>
+        <span><i class="sw" style="background:var(--teal)"></i>Washburn 이론 (1변, 범프 무시)</span>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-h"><h2>실험 기록</h2><button class="btn" id="clear" type="button" style="padding:4px 10px;font-size:12px">기록 지우기</button></div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>#</th><th style="text-align:left">조건 (T · P · 갭 · 패턴 · 배열)</th><th>충전</th><th>이론</th><th>보이드</th><th>면적</th><th>판정</th></tr></thead>
+          <tbody id="log"></tbody>
+        </table>
+        <p class="empty" id="logEmpty">아직 실행 기록이 없습니다. 조건을 정하고 실행을 누르면 결과가 여기에 쌓여, DoE처럼 조건별로 비교할 수 있습니다.</p>
+      </div>
+      <details style="margin-top:10px">
+        <summary>모델 가정과 한계</summary>
+        <ul>
+          <li>칩 10 × 10 mm를 0.1 mm 격자로 나눈 Hele-Shaw 모세관 유동. 범프 없는 1변 도포에서 해석해(Washburn)와 맞도록 보정</li>
+          <li>점도: 25 °C 50 Pa·s, 130 °C까지 약 1000배 감소하는 Arrhenius 형 (가정값). 표면장력 0.03 N/m, 접촉각 30°</li>
+          <li>경화: 150 °C에서 겔화 240 s, 시간이 지날수록 점도 상승 (가정값)</li>
+          <li>칩 가장자리 레이싱과 가압 시 가장자리 번짐, 범프 뒤 기포 포획 확률은 문헌의 경향을 반영한 가정 계수</li>
+          <li>판정 기준(보이드 면적 0.5 % / 2 %)은 실습 비교용 임의 기준</li>
+        </ul>
+      </details>
+    </section>
+  </div>
+</div>
+
+<script>
+// ===== CUF flow engine (Hele-Shaw lattice + Washburn) =====
+const ENGINE = (() => {
+  const N = 100;             // cells per side, die 10 mm -> 0.1 mm cells
+  const DX = 1e-4;           // m
+  const L = N * DX;          // 10 mm
+  const GAMMA = 0.03;        // N/m
+  const THETA = 30 * Math.PI / 180;
+  const R = 8.314;
+  // material model (assumed): mu(25C)=50 Pa s, ~1000x drop by 130C
+  const MU25 = 50, EA_R = 7900;
+  // cure model (assumed): gel time 240 s at 150 C
+  const TG150 = 240, EC_R = 9000;
+  let EDGE0 = 2.5, EDGE_P = 4000; const KCAL = 1.26; // lattice calibration vs analytic Washburn
+  const muT = (Tc) => MU25 * Math.exp(EA_R * (1 / (Tc + 273.15) - 1 / 298.15));
+  const tgel = (Tc) => TG150 * Math.exp(EC_R * (1 / (Tc + 273.15) - 1 / 423.15));
+  const pCap = (h) => 2 * GAMMA * Math.cos(THETA) / h;
+  // Washburn fill time, one side, no bumps, with applied pressure
+  const washburn = (Tc, h, Pa) => {
+    const mu = muT(Tc);
+    const K = h * h / (12 * mu);
+    return L * L / (2 * K * (pCap(h) + Pa));
+  };
+
+  // states: 0 empty, 1 fluid, 2 bump, 3 void
+  function create(opts) {
+    const { T, Pa, h, pattern, layout, seed = 7 } = opts;
+    const s = new Uint8Array(N * N);
+    const p = new Float32Array(N * N);
+    const f = new Float32Array(N * N);
+    const cond = new Float32Array(N * N);
+    let r = seed >>> 0;
+    const rnd = () => { r = (r * 1664525 + 1013904223) >>> 0; return r / 4294967296; };
+    for (let i = 0; i < N * N; i++) cond[i] = 0.88 + 0.24 * rnd();
+    // edge racing: the meniscus/fillet along open die edges conducts faster;
+    // applied pressure pushes more fluid out to the edge (assumed model)
+    const srcE = { left: true, bottom: opts.pattern !== 'I', top: opts.pattern === 'U' };
+    const edgeF = EDGE0 + Pa / EDGE_P;
+    for (let k = 0; k < N; k++) {
+      if (!srcE.top) cond[k] *= edgeF;
+      if (!srcE.bottom) cond[(N - 1) * N + k] *= edgeF;
+      cond[k * N + N - 1] *= edgeF;
+    }
+    // bumps: 2x2 cells (0.2 mm), pitch 6 cells (0.6 mm), 5-cell bump-free margin
+    if (layout !== 'none') {
+      const pitch = 6, m = 6;
+      let row = 0;
+      for (let y = m; y + 2 <= N - m; y += pitch, row++) {
+        const off = (layout === 'stagger' && row % 2) ? 3 : 0;
+        for (let x = m + off; x + 2 <= N - m; x += pitch) {
+          for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) s[(y + dy) * N + x + dx] = 2;
+        }
+      }
+    }
+    // dispensed edges: I = left; L = left+bottom; U = left+bottom+top
+    const src = { left: true, bottom: pattern !== 'I', top: pattern === 'U', right: false };
+    // chance that a bubble pinched off behind a bump stays trapped (assumed):
+    // staggered arrays race more; faster (pressure-driven) fronts trap more
+    const pTrap = Math.min(0.9, ({ none: 0, square: 0.025, stagger: 0.08 })[layout] * (1 + Pa / 8000));
+    return { N, s, p, f, cond, src, T, Pa, h, pattern, layout, t: 0, rnd, pTrap, keep: new Uint8Array(N * N),
+      mu0: muT(T), tg: tgel(T), Ps: pCap(h) + Pa, done: false, gelled: false,
+      fill: 0, voidCells: 0, voids: 0, hist: [], stepsSinceVoid: 0, total: 0 };
+  }
+
+  function isSrc(st, x, y) { // virtual source neighbour outside the die
+    return (x < 0 && st.src.left) || (y >= N && st.src.bottom) || (y < 0 && st.src.top) || (x >= N && st.src.right);
+  }
+
+  function relax(st, iters) {
+    const { s, p, cond } = st; const w = 1.75;
+    for (let k = 0; k < iters; k++) {
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        const i = y * N + x; if (s[i] !== 1) continue;
+        let sw = 0, sp = 0;
+        const nb = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]];
+        for (const [nx, ny] of nb) {
+          if (nx < 0 || ny < 0 || nx >= N || ny >= N) {
+            if (isSrc(st, nx, ny)) { sw += 2; sp += 2 * st.Ps; }
+            continue; // closed wall otherwise (or vent edge handled via front)
+          }
+          const j = ny * N + nx, sj = s[j];
+          if (sj === 1) { const c = (cond[i] + cond[j]) / 2; sw += c; sp += c * p[j]; }
+          else if (sj === 0) { sw += 2 * cond[i]; } // front at half cell, p=0
+          // void or bump: wall
+        }
+        if (sw > 0) p[i] = (1 - w) * p[i] + w * sp / sw;
+      }
+    }
+  }
+
+  // cell on the trailing side of a bump: the fluid came around the bump
+  function wake(st, i) {
+    const { s } = st; const x = i % N, y = (i / N) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const bx = x + dx, by = y + dy; if (bx < 0 || by < 0 || bx >= N || by >= N) continue;
+      if (s[by * N + bx] !== 2) continue;
+      const ox = x + 3 * dx, oy = y + 3 * dy; if (ox < 0 || oy < 0 || ox >= N || oy >= N) continue;
+      if (s[oy * N + ox] === 1) return true;
+    }
+    return false;
+  }
+
+  function muNow(st) {
+    const x = st.t / st.tg;
+    if (x >= 0.97) return Infinity;
+    return st.mu0 * Math.pow(1 / (1 - x), 2);
+  }
+
+  function detectVoids(st) {
+    const { s, p } = st; const seen = new Uint8Array(N * N); const q = [];
+    // vents: empty cells on non-dispensed edges
+    for (let k = 0; k < N; k++) {
+      const cand = [];
+      if (!st.src.left) cand.push(k * N);
+      if (!st.src.right) cand.push(k * N + N - 1);
+      if (!st.src.top) cand.push(k);
+      if (!st.src.bottom) cand.push((N - 1) * N + k);
+      for (const i of cand) if ((s[i] === 0) && !seen[i]) { seen[i] = 1; q.push(i); }
+    }
+    while (q.length) {
+      const i = q.pop(); const x = i % N, y = (i / N) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue;
+        const j = ny * N + nx; if (!seen[j] && s[j] === 0) { seen[j] = 1; q.push(j); }
+      }
+    }
+    // any empty cell not reached is trapped; group into void blobs
+    let newVoid = 0;
+    for (let i = 0; i < N * N; i++) if (s[i] === 0 && !seen[i]) { s[i] = 3; newVoid++; }
+    if (newVoid) { // bubbles under ~0.2 mm are swept along / dissolve: not counted
+      const v = countVoids(st);
+      for (const b of v.list) if (b.n <= 2 && !b.kept) { if (st.rnd() < st.pTrap) { for (const i of b.cells) st.keep[i] = 1; } else for (const i of b.cells) { s[i] = 1; p[i] = 0; } }
+    }
+    return newVoid;
+  }
+
+  function countVoids(st) {
+    const { s } = st; const seen = new Uint8Array(N * N); const list = [];
+    for (let i0 = 0; i0 < N * N; i0++) {
+      if (s[i0] !== 3 || seen[i0]) continue;
+      const q = [i0]; seen[i0] = 1; let n = 0, sx = 0, sy = 0; const cells = [];
+      while (q.length) {
+        const i = q.pop(); n++; cells.push(i); const x = i % N, y = (i / N) | 0; sx += x; sy += y;
+        const nb = [x > 0 ? i - 1 : -1, x < N - 1 ? i + 1 : -1, y > 0 ? i - N : -1, y < N - 1 ? i + N : -1];
+        for (const j of nb) if (j >= 0 && !seen[j] && s[j] === 3) { seen[j] = 1; q.push(j); }
+      }
+      // pressure assist compresses trapped air (Boyle): area ~ (P0/(P0+Pa))^(2/3)
+      list.push({ x: sx / n, y: sy / n, n, cells, kept: !!st.keep[cells[0]] });
+    }
+    const real = list.filter(b => b.n > 2 || b.kept);
+    return { blobs: real.length, big: real.filter(b => b.n > 2).length, micro: real.filter(b => b.n <= 2).length,
+      cells: real.reduce((a, b) => a + b.n, 0), list: real };
+  }
+
+  // advance simulation by at most dtMax seconds; returns time advanced
+  function step(st, dtMax) {
+    if (st.done) return 0;
+    const mu = muNow(st);
+    if (!isFinite(mu)) { st.done = true; st.gelled = true; return 0; }
+    const { s, p, f, cond } = st;
+    relax(st, 10);
+    const K = KCAL * st.h * st.h / (12 * mu);
+    // fill rates of front cells
+    let rmax = 0; const rate = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = y * N + x; if (s[i] !== 0) continue;
+      let flux = 0;
+      const nb = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]];
+      for (const [nx, ny] of nb) {
+        if (nx < 0 || ny < 0 || nx >= N || ny >= N) {
+          if (isSrc(st, nx, ny)) flux += cond[i] * st.Ps / (DX / 2);
+          continue;
+        }
+        const j = ny * N + nx;
+        if (s[j] === 1) flux += cond[i] * p[j] / (DX / 2);
+      }
+      if (flux > 0) { const r = K * flux / DX; rate[i] = r; if (r > rmax) rmax = r; }
+    }
+    if (rmax <= 0) { st.done = true; return 0; }
+    const dt = Math.min(dtMax, 0.35 / rmax);
+    let filledAny = false;
+    for (let i = 0; i < N * N; i++) {
+      if (rate[i] > 0) {
+        f[i] += rate[i] * dt;
+        if (f[i] >= 1) {
+          f[i] = 1; filledAny = true;
+          if (st.pTrap > 0 && wake(st, i) && st.rnd() < st.pTrap) { s[i] = 3; st.keep[i] = 1; }
+          else { s[i] = 1; p[i] = 0; }
+        }
+      }
+    }
+    st.t += dt;
+    if (filledAny) {
+      st.stepsSinceVoid++;
+      if (st.stepsSinceVoid >= 3) { detectVoids(st); st.stepsSinceVoid = 0; }
+    }
+    let fl = 0, open = 0;
+    for (let i = 0; i < N * N; i++) { if (s[i] !== 2) open++; if (s[i] === 1) fl++; }
+    st.fill = fl / open;
+    let empty = 0; for (let i = 0; i < N * N; i++) if (s[i] === 0) empty++;
+    if (empty === 0) { st.done = true; }
+    return dt;
+  }
+
+  function summary(st) {
+    detectVoids(st);
+    const v = countVoids(st);
+    let open = 0; for (let i = 0; i < N * N; i++) if (st.s[i] !== 2) open++;
+    const comp = Math.pow(101325 / (101325 + st.Pa), 2 / 3);
+    return { voids: v.blobs, big: v.big, micro: v.micro, voidPct: 100 * v.cells * comp / open, list: v.list, comp };
+  }
+
+  return { setEdge: (a, b) => { EDGE0 = a; EDGE_P = b; }, N, DX, L, muT, tgel, pCap, washburn, create, step, summary, countVoids };
+})();
+if (typeof module !== 'undefined') module.exports = ENGINE;
+
+</script>
+<script>
+(() => {
+  const E = ENGINE, N = E.N;
+  const $ = (id) => document.getElementById(id);
+  const css = () => { const s = getComputedStyle(document.documentElement); const g = (n) => s.getPropertyValue(n).trim(); return {
+    bg: g('--bg'), panel: g('--panel'), panel2: g('--panel-2'), ink: g('--ink'), muted: g('--muted'), line: g('--line'),
+    amber: g('--amber'), amberFill: g('--amber-fill'), teal: g('--teal'), danger: g('--danger'), glass: g('--glass'),
+    glassEdge: g('--glass-edge'), metal: g('--metal'), metalDark: g('--metal-dark'), screen: g('--screen'), screenInk: g('--screen-ink'),
+    fui: g('--font-ui'), fdata: g('--font-data') }; };
+  let C = css();
+  const mq = matchMedia('(prefers-color-scheme: dark)');
+  const refreshTheme = () => { C = css(); hexCache = {}; drawAll(); };
+  mq.addEventListener('change', refreshTheme);
+  new MutationObserver(refreshTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  // ---------- parameters ----------
+  const P = { T: 90, Pa: 0, h: 50, pattern: 'I', layout: 'square' };
+  const fmtT = (s) => s < 60 ? s.toFixed(1) + ' s' : s < 3600 ? (s / 60).toFixed(1) + ' 분' : (s / 3600).toFixed(1) + ' 시간';
+  const fmtMu = (m) => m >= 1 ? m.toFixed(2) + ' Pa·s' : (m * 1000).toFixed(0) + ' mPa·s';
+  function updatePredict() {
+    const h = P.h * 1e-6, mu = E.muT(P.T), pc = E.pCap(h), w = E.washburn(P.T, h, P.Pa * 1000), tg = E.tgel(P.T);
+    $('tempV').textContent = P.T + ' °C';
+    $('pressV').textContent = P.Pa.toFixed(1) + ' kPa';
+    $('pMu').textContent = fmtMu(mu);
+    $('pPc').textContent = (pc / 1000).toFixed(2) + ' kPa';
+    $('pWash').textContent = fmtT(w);
+    $('pGel').textContent = fmtT(tg);
+    $('pressHint').textContent = P.Pa > 0 ? `구동 압력 ${(((pc + P.Pa * 1000) / pc)).toFixed(1)}배 (모세관 ${(pc / 1000).toFixed(2)} kPa + 가압)` : '모세관 압력에 더해지는 보조 압력';
+    const warns = [];
+    if (w > 600) warns.push('충전에 10분 이상 걸립니다. 온도를 올리거나 갭을 넓혀 보세요.');
+    if (tg < 8 * w) warns.push('겔화 시간이 충전 시간에 비해 짧아 미충전 위험이 있습니다.');
+    if (P.T > 120) warns.push('120 °C 이상은 재료 가사시간이 급격히 짧아지는 구간입니다.');
+    if (P.Pa >= 8) warns.push('가압이 커서 칩 가장자리로 번짐(블리드)과 레이싱이 강해집니다.');
+    $('warn').hidden = !warns.length; $('warn').innerHTML = warns.join('<br>');
+  }
+  $('temp').addEventListener('input', (e) => { P.T = +e.target.value; updatePredict(); if (!running) resetSim(); });
+  $('press').addEventListener('input', (e) => { P.Pa = +e.target.value; updatePredict(); if (!running) resetSim(); });
+  function seg(id, key, conv) {
+    $(id).addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b || b.disabled) return;
+      for (const x of $(id).querySelectorAll('button')) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+      P[key] = conv(b.dataset.v); updatePredict(); if (!running) resetSim();
+    });
+  }
+  seg('gap', 'h', Number); seg('pat', 'pattern', String); seg('lay', 'layout', String);
+
+  // ---------- run state ----------
+  let st = null, running = false, phase = 'idle', phaseT = 0, temp = 25, tempStart = 25, hist = [], result = null, speed = 1, seed = 11;
+  const PH = { preheat: 2.6, move: 1.2, dispense: 2.0, retract: 1.0 };
+  function resetSim() { st = E.create({ ...P, h: P.h * 1e-6, Pa: P.Pa * 1000, seed }); hist = []; result = null; drawAll(); }
+  function setPhase(p) {
+    phase = p; phaseT = 0;
+    const order = ['preheat', 'move', 'dispense', 'flow', 'end'];
+    const idx = order.indexOf(p === 'retract' ? 'end' : p);
+    for (const el of document.querySelectorAll('.phase')) {
+      const i = order.indexOf(el.dataset.p);
+      el.classList.toggle('on', i === idx); el.classList.toggle('done', idx > i && idx >= 0);
+    }
+    const names = { idle: '대기', preheat: 'PID 예열', move: '니들 위치 이동', dispense: '정량 도포', flow: '모세관 충전 · 녹화', retract: '니들 복귀', end: '완료' };
+    $('machineTag').textContent = names[p] || p;
+  }
+  function lock(on) {
+    for (const el of document.querySelectorAll('.panel input, .seg button')) el.disabled = on;
+    $('run').disabled = on; $('stop').disabled = !on;
+  }
+  $('run').addEventListener('click', () => {
+    seed = (seed * 48271) % 2147483647;
+    resetSim(); running = true; lock(true);
+    tempStart = temp; setPhase('preheat');
+    const w = E.washburn(P.T, P.h * 1e-6, P.Pa * 1000);
+    speed = Math.max(1, w / 9);
+  });
+  $('stop').addEventListener('click', () => { running = false; lock(false); setPhase('idle'); });
+  $('clear').addEventListener('click', () => { $('log').innerHTML = ''; runNo = 0; $('logEmpty').hidden = false; });
+
+  // ---------- loop ----------
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (running) advance(dt);
+    else { temp += ((phase === 'end' ? P.T : 25) - temp) * Math.min(1, dt * 0.3); }
+    drawAll();
+    requestAnimationFrame(tick);
+  }
+  function pidTemp(t) { // second-order step response with small overshoot
+    const tau = 0.55, w = 2.6;
+    return tempStart + (P.T - tempStart) * (1 - Math.exp(-t / tau) * (Math.cos(w * t) + Math.sin(w * t) / (w * tau)));
+  }
+  function advance(dt) {
+    phaseT += dt;
+    if (phase === 'preheat') { temp = pidTemp(phaseT); if (phaseT > PH.preheat) { temp = P.T; setPhase('move'); } }
+    else if (phase === 'move') { if (phaseT > PH.move) setPhase('dispense'); }
+    else if (phase === 'dispense') { if (phaseT > PH.dispense) { setPhase('flow'); } }
+    else if (phase === 'flow') {
+      const t0 = performance.now(); const target = st.t + dt * speed;
+      while (!st.done && st.t < target && performance.now() - t0 < 12) E.step(st, target - st.t);
+      hist.push([st.t, st.fill]);
+      if (st.done) { finish(); setPhase('retract'); }
+    } else if (phase === 'retract') { if (phaseT > PH.retract) { running = false; lock(false); setPhase('end'); } }
+  }
+
+  let runNo = 0;
+  function finish() {
+    const s = E.summary(st); result = s;
+    const w = E.washburn(P.T, P.h * 1e-6, P.Pa * 1000);
+    runNo++;
+    const grade = st.gelled ? ['bad', '미충전'] : s.voidPct < 0.5 ? ['good', '양호'] : s.voidPct < 2 ? ['mid', '주의'] : ['bad', '불량'];
+    const tr = document.createElement('tr');
+    const lay = { none: '없음', square: '정방', stagger: '엇갈림' }[P.layout];
+    tr.innerHTML = `<td>${runNo}</td><td class="cond">${P.T}°C · ${P.Pa.toFixed(1)}kPa · ${P.h}μm · ${P.pattern} · ${lay}</td>` +
+      `<td>${st.gelled ? '–' : fmtT(st.t)}</td><td>${fmtT(w)}</td><td>${s.big} + ${s.micro}</td><td>${s.voidPct.toFixed(2)}%</td>` +
+      `<td><span class="chip ${grade[0]}">${grade[1]}</span></td>`;
+    $('log').prepend(tr); $('logEmpty').hidden = true;
+  }
+
+  // ---------- drawing helpers ----------
+  function fit(cv, w, h) {
+    const r = Math.min(window.devicePixelRatio || 1, 2), cw = cv.clientWidth || w;
+    const W = Math.round(cw * r), H = Math.round(cw * h / w * r);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const c = cv.getContext('2d'); c.setTransform(W / w, 0, 0, H / h, 0, 0); return c;
+  }
+  let hexCache = {};
+  function rgb(hex) {
+    if (hexCache[hex]) return hexCache[hex];
+    const m = hex.replace('#', ''); const v = m.length === 3 ? m.split('').map((x) => x + x).join('') : m;
+    return (hexCache[hex] = [parseInt(v.slice(0, 2), 16), parseInt(v.slice(2, 4), 16), parseInt(v.slice(4, 6), 16)]);
+  }
+  const mix = (a, b, t) => { const A = rgb(a), B = rgb(b); return `rgb(${A.map((x, i) => Math.round(x + (B[i] - x) * t)).join(',')})`; };
+  function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect ? c.roundRect(x, y, w, h, r) : c.rect(x, y, w, h); }
+  const ease = (t) => t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t);
+
+  // where the needle is: [machine x, needle tip y, top-view path progress]
+  const PARK = { x: 650, y: 210 }, DIE = { x0: 330, x1: 490 };
+  function edgesFor(p) { return p === 'I' ? ['L'] : p === 'L' ? ['L', 'B'] : ['T', 'L', 'B']; }
+  function needleState() {
+    const edges = edgesFor(P.pattern), startX = DIE.x0 - 10;
+    if (phase === 'move') { const k = ease(phaseT / PH.move); return { x: PARK.x + (startX - PARK.x) * k, y: PARK.y + (306 - PARK.y) * ease((phaseT - 0.6) / 0.6), on: false }; }
+    if (phase === 'dispense') {
+      const k = Math.min(1, phaseT / PH.dispense), seg = Math.min(edges.length - 1, Math.floor(k * edges.length)), sk = k * edges.length - seg;
+      const e = edges[seg]; let x = startX;
+      if (e === 'B') x = DIE.x0 + (DIE.x1 - DIE.x0) * sk; if (e === 'T') x = DIE.x1 - (DIE.x1 - DIE.x0) * sk;
+      return { x, y: 306, on: true, k, edge: e, sk, seg };
+    }
+    if (phase === 'flow') return { x: startX, y: 306 - Math.min(60, phaseT * 120), on: false };
+    if (phase === 'retract') { const k = ease(phaseT / PH.retract); return { x: startX + (PARK.x - startX) * k, y: 246 + (PARK.y - 246) * k, on: false }; }
+    return { x: PARK.x, y: PARK.y, on: false };
+  }
+  const dispensedFrac = () => phase === 'dispense' ? Math.min(1, phaseT / PH.dispense) : (phase === 'flow' || phase === 'retract' || phase === 'end') ? 1 : 0;
+
+  // ---------- machine side view ----------
+  function drawMachine() {
+    const c = fit($('machine'), 800, 520);
+    c.clearRect(0, 0, 800, 520);
+    const label = (t, x, y, al = 'left') => { c.fillStyle = C.muted; c.font = `500 13px ${C.fui}`; c.textAlign = al; c.fillText(t, x, y); };
+    // enclosure
+    c.strokeStyle = C.line; c.lineWidth = 2; rr(c, 30, 24, 740, 440, 10); c.stroke();
+    c.fillStyle = C.panel2; c.globalAlpha = 0.35; rr(c, 30, 24, 740, 440, 10); c.fill(); c.globalAlpha = 1;
+    // base + HMI
+    c.fillStyle = C.metalDark; rr(c, 60, 400, 680, 64, 6); c.fill();
+    c.fillStyle = C.screen; rr(c, 600, 412, 120, 40, 4); c.fill();
+    c.fillStyle = C.screenInk; c.font = `600 15px ${C.fdata}`; c.textAlign = 'right'; c.fillText(temp.toFixed(1) + ' °C', 710, 437);
+    c.font = `500 10px ${C.fdata}`; c.textAlign = 'left'; c.fillStyle = C.muted; c.fillText('STAGE', 608, 424);
+    // backlight
+    const lightOn = phase === 'flow' || phase === 'dispense' || phase === 'retract' || phase === 'end';
+    c.fillStyle = lightOn ? '#F3F7F5' : C.metal; rr(c, 250, 382, 320, 10, 3); c.fill();
+    if (lightOn) { const g = c.createLinearGradient(0, 382, 0, 300); g.addColorStop(0, 'rgba(255,255,240,0.35)'); g.addColorStop(1, 'rgba(255,255,240,0)'); c.fillStyle = g; c.fillRect(255, 300, 310, 82); }
+    // posts
+    c.fillStyle = C.metal; c.fillRect(205, 350, 18, 50); c.fillRect(597, 350, 18, 50);
+    // ITO heater glass, tint by temperature
+    const heat = Math.max(0, Math.min(1, (temp - 25) / 125));
+    c.fillStyle = mix(C.glass, '#E2552E', heat * 0.85); rr(c, 200, 338, 420, 12, 3); c.fill();
+    if (heat > 0.05) { c.fillStyle = `rgba(233,120,40,${0.25 * heat})`; c.fillRect(200, 324, 420, 14); }
+    // substrate glass
+    c.fillStyle = C.glass; c.strokeStyle = C.glassEdge; c.lineWidth = 1.5; rr(c, 240, 322, 340, 16, 3); c.fill(); c.stroke();
+    // bumps under die
+    if (P.layout !== 'none') { c.fillStyle = C.metal; for (let i = 0; i < 11; i++) c.fillRect(DIE.x0 + 10 + i * 14, 314, 6, 8); }
+    // underfill in gap (from left, by fill)
+    const fill = st ? st.fill : 0, df = dispensedFrac();
+    if (df > 0) {
+      c.fillStyle = C.amberFill;
+      c.beginPath(); c.moveTo(DIE.x0 - 22 * Math.min(1, df * 1.5), 322); c.quadraticCurveTo(DIE.x0 - 4, 314, DIE.x0, 300 + 14 * (1 - Math.min(1, df * 1.5))); c.lineTo(DIE.x0, 322); c.fill();
+      c.fillRect(DIE.x0, 312, (DIE.x1 - DIE.x0) * fill, 10);
+      if (fill > 0.995) { c.beginPath(); c.moveTo(DIE.x1, 312); c.quadraticCurveTo(DIE.x1 + 6, 318, DIE.x1 + 16, 322); c.lineTo(DIE.x1, 322); c.fill(); }
+    }
+    // die (glass)
+    c.fillStyle = C.glass; c.strokeStyle = C.glassEdge; c.globalAlpha = 0.9; rr(c, DIE.x0, 298, DIE.x1 - DIE.x0, 14, 2); c.fill(); c.globalAlpha = 1; c.stroke();
+    // side camera
+    c.fillStyle = C.metalDark; rr(c, 680, 296, 56, 26, 4); c.fill(); c.fillStyle = C.ink; c.fillRect(670, 302, 10, 14);
+    if (lightOn) { c.strokeStyle = C.teal; c.setLineDash([4, 5]); c.lineWidth = 1; c.beginPath(); c.moveTo(670, 309); c.lineTo(DIE.x1 + 18, 300); c.moveTo(670, 309); c.lineTo(DIE.x1 + 18, 324); c.stroke(); c.setLineDash([]); }
+    // top camera
+    c.fillStyle = C.metalDark; rr(c, 380, 118, 60, 46, 5); c.fill(); c.fillStyle = C.ink; rr(c, 392, 164, 36, 26, 3); c.fill();
+    const rec = phase === 'flow';
+    if (rec || lightOn) { c.strokeStyle = C.teal; c.setLineDash([5, 6]); c.lineWidth = 1.2; c.beginPath(); c.moveTo(398, 190); c.lineTo(DIE.x0 - 4, 296); c.moveTo(422, 190); c.lineTo(DIE.x1 + 4, 296); c.stroke(); c.setLineDash([]); }
+    if (rec) { c.fillStyle = C.danger; c.beginPath(); c.arc(432, 130, 5, 0, 7); c.fill(); }
+    // gantry rail
+    c.fillStyle = C.metal; rr(c, 60, 56, 680, 14, 4); c.fill();
+    // carriage + Z + syringe pump
+    const n = needleState(); const gx = n.x, tipY = n.y;
+    c.fillStyle = C.metalDark; rr(c, gx - 46, 70, 92, 26, 4); c.fill();
+    c.fillStyle = C.metal; c.fillRect(gx + 24, 96, 10, Math.max(10, tipY - 200));
+    const bodyTop = tipY - 188;
+    c.fillStyle = C.metalDark; rr(c, gx - 30, bodyTop, 44, 54, 4); c.fill(); // pump motor
+    c.fillStyle = C.screenInk; c.font = `600 9px ${C.fdata}`; c.textAlign = 'center'; c.fillText('PUMP', gx - 8, bodyTop + 30);
+    // syringe barrel
+    const bx = gx - 18, by = bodyTop + 58, bh = 96;
+    c.fillStyle = C.glass; c.strokeStyle = C.glassEdge; c.lineWidth = 1.2; rr(c, bx, by, 20, bh, 3); c.fill(); c.stroke();
+    const used = df * 0.25; // plunger travel
+    c.fillStyle = C.amberFill; c.fillRect(bx + 2, by + 6 + bh * used, 16, bh - 8 - bh * used);
+    c.fillStyle = C.metal; c.fillRect(bx + 1, by + bh * used, 18, 6);
+    // heated needle
+    const hot = running && phase !== 'preheat' ? 1 : 0;
+    c.fillStyle = mix(C.metal, '#E2552E', hot * 0.7); c.fillRect(gx - 10, by + bh, 4, tipY - (by + bh));
+    if (n.on) { c.fillStyle = C.amberFill; c.beginPath(); c.arc(gx - 8, tipY + 3, 3, 0, 7); c.fill(); }
+    // labels
+    label('시린지 펌프 · 가열 니들', gx + 40, bodyTop + 20);
+    label('상부 카메라', 452, 146);
+    label('측면 카메라', 742, 290, 'right');
+    label('유리 다이 / 기판', 240, 290);
+    label('ITO 투명 히터', 200, 372);
+    label('LED 백라이트', 410, 378, 'center');
+    label('XYZ 갠트리', 64, 50);
+  }
+
+  // ---------- top camera view ----------
+  const off = document.createElement('canvas'); off.width = N; off.height = N; const octx = off.getContext('2d'); const img = octx.createImageData(N, N);
+  function drawCamera() {
+    const c = fit($('camera'), 600, 600);
+    const pad = 70, S = 600 - 2 * pad, cell = S / N;
+    // backlit field
+    const lit = phase === 'flow' || phase === 'dispense' || phase === 'retract' || phase === 'end';
+    c.fillStyle = lit ? '#DCE6E4' : '#3A464E'; c.fillRect(0, 0, 600, 600);
+    if (!st) return;
+    const empty = rgb(lit ? '#E8EFEE' : '#55636C'), fl = rgb('#E9A23B'), fl2 = rgb('#C97F14'), vd = rgb('#FFFFFF');
+    const d = img.data;
+    for (let i = 0; i < N * N; i++) {
+      const s = st.s[i]; let col = empty, a = 255;
+      if (s === 1) { col = fl; }
+      else if (s === 3) { col = vd; }
+      else if (s === 0 && st.f[i] > 0) { const k = st.f[i]; col = [empty[0] + (fl2[0] - empty[0]) * k, empty[1] + (fl2[1] - empty[1]) * k, empty[2] + (fl2[2] - empty[2]) * k]; }
+      d[i * 4] = col[0]; d[i * 4 + 1] = col[1]; d[i * 4 + 2] = col[2]; d[i * 4 + 3] = a;
+    }
+    octx.putImageData(img, 0, 0);
+    c.imageSmoothingEnabled = true; c.drawImage(off, pad, pad, S, S);
+    // dispensed bead outside die edges
+    const df = dispensedFrac(), edges = edgesFor(P.pattern), bw = 18;
+    c.fillStyle = '#E9A23B';
+    edges.forEach((e, k) => {
+      const share = Math.max(0, Math.min(1, df * edges.length - k)); if (share <= 0) return;
+      if (e === 'L') c.fillRect(pad - bw, pad, bw - 3, S * share);
+      if (e === 'B') c.fillRect(pad, pad + S + 3, S * share, bw - 3);
+      if (e === 'T') c.fillRect(pad + S * (1 - share), pad - bw, S * share, bw - 3);
+    });
+    if (st.done && !st.gelled) { c.fillStyle = 'rgba(233,162,59,0.55)'; c.fillRect(pad + S + 3, pad, 10, S); }
+    // bumps
+    c.fillStyle = 'rgba(40,54,62,0.85)';
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = y * N + x; if (st.s[i] !== 2) continue;
+      if (x + 1 < N && st.s[i + 1] === 2 && y + 1 < N && st.s[i + N] === 2 && (x === 0 || st.s[i - 1] !== 2) && (y === 0 || st.s[i - N] !== 2)) {
+        c.beginPath(); c.arc(pad + (x + 1) * cell, pad + (y + 1) * cell, cell * 1.05, 0, 7); c.fill();
+      }
+    }
+    // voids outline
+    const v = E.countVoids(st);
+    c.strokeStyle = '#C0392B'; c.lineWidth = 2;
+    for (const b of v.list) {
+      const r = Math.max(4, Math.sqrt(b.n / Math.PI) * cell + 3);
+      c.beginPath(); c.arc(pad + (b.x + 0.5) * cell, pad + (b.y + 0.5) * cell, r, 0, 7); c.stroke();
+    }
+    // die outline
+    c.strokeStyle = 'rgba(30,45,55,0.7)'; c.lineWidth = 2; c.strokeRect(pad, pad, S, S);
+    // needle tip marker during dispense
+    const n = needleState();
+    if (n.on) {
+      let px = pad - bw / 2, py = pad;
+      if (n.edge === 'L') { px = pad - bw / 2; py = pad + S * n.sk; }
+      if (n.edge === 'B') { px = pad + S * n.sk; py = pad + S + bw / 2; }
+      if (n.edge === 'T') { px = pad + S * (1 - n.sk); py = pad - bw / 2; }
+      c.strokeStyle = '#13202B'; c.lineWidth = 3; c.beginPath(); c.arc(px, py, 10, 0, 7); c.stroke();
+    }
+    // HUD
+    c.fillStyle = 'rgba(15,26,33,0.78)'; rr(c, 12, 12, 200, 34, 6); c.fill();
+    c.fillStyle = '#D7E4E8'; c.font = `600 15px ${C.fdata}`; c.textAlign = 'left';
+    c.fillText((phase === 'flow' ? '● REC ' : '  ') + 't = ' + (st.t).toFixed(1) + ' s', 22, 34);
+    rr(c, 600 - 172, 12, 160, 34, 6); c.fillStyle = 'rgba(15,26,33,0.78)'; c.fill();
+    c.fillStyle = '#D7E4E8'; c.textAlign = 'right'; c.fillText('충전 ' + (st.fill * 100).toFixed(1) + ' %', 600 - 22, 34);
+    // scale bar 1 mm
+    c.fillStyle = '#13202B'; c.fillRect(600 - pad - S / 10, 600 - 30, S / 10, 4);
+    c.font = `500 13px ${C.fui}`; c.textAlign = 'right'; c.fillText('1 mm', 600 - pad, 600 - 38);
+    if (st.gelled) { c.fillStyle = 'rgba(178,58,46,0.9)'; rr(c, 150, 270, 300, 60, 8); c.fill(); c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = `700 20px ${C.fui}`; c.fillText('겔화 · 유동 정지', 300, 308); }
+  }
+
+  // ---------- chart ----------
+  function drawChart() {
+    const c = fit($('chart'), 800, 450);
+    c.clearRect(0, 0, 800, 450);
+    const L = 64, R = 20, T = 18, B = 52, W = 800 - L - R, H = 450 - T - B;
+    const w = E.washburn(P.T, P.h * 1e-6, P.Pa * 1000);
+    const tEnd = hist.length ? hist[hist.length - 1][0] : 0;
+    const tMax = niceMax(Math.max(w * 1.15, tEnd * 1.05, 1));
+    const X = (t) => L + t / tMax * W, Y = (f) => T + H - f * H;
+    c.strokeStyle = C.line; c.lineWidth = 1; c.fillStyle = C.muted; c.font = `500 13px ${C.fdata}`;
+    for (let k = 0; k <= 4; k++) { const y = Y(k / 4); c.beginPath(); c.moveTo(L, y); c.lineTo(L + W, y); c.stroke(); c.textAlign = 'right'; c.fillText(k * 25 + '%', L - 8, y + 4); }
+    for (let k = 0; k <= 5; k++) { const t = tMax * k / 5; c.textAlign = 'center'; c.fillText(fmtTick(t), X(t), T + H + 22); }
+    c.font = `500 13px ${C.fui}`; c.fillText('공정 시간', L + W / 2, 450 - 8);
+    // theory (1 side, no bumps): fill = sqrt(t / w)
+    c.strokeStyle = C.teal; c.lineWidth = 2.5; c.setLineDash([8, 6]); c.beginPath();
+    for (let k = 0; k <= 120; k++) { const t = tMax * k / 120, f = Math.min(1, Math.sqrt(t / w)); k ? c.lineTo(X(t), Y(f)) : c.moveTo(X(t), Y(f)); }
+    c.stroke(); c.setLineDash([]);
+    // measured
+    if (hist.length > 1) {
+      c.strokeStyle = C.amberFill; c.lineWidth = 3.5; c.beginPath();
+      hist.forEach(([t, f], k) => k ? c.lineTo(X(t), Y(f)) : c.moveTo(X(t), Y(f))); c.stroke();
+      const [tl, fl] = hist[hist.length - 1]; c.fillStyle = C.amberFill; c.beginPath(); c.arc(X(tl), Y(fl), 5, 0, 7); c.fill();
+    }
+    $('chartTag').textContent = 'x축 최대 ' + fmtTick(tMax);
+  }
+  function niceMax(v) { const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return 10 * p; }
+  function fmtTick(t) { return t < 120 ? (Math.round(t * 10) / 10) + 's' : t < 7200 ? (Math.round(t / 6) / 10) + '분' : (Math.round(t / 360) / 10) + 'h'; }
+
+  function drawLive() {
+    if (!st) return;
+    $('lvTime').textContent = fmtT(st.t);
+    $('lvFill').textContent = (st.fill * 100).toFixed(1) + ' %';
+    const x = st.t / st.tg; const mu = x >= 0.97 ? Infinity : st.mu0 / Math.pow(1 - x, 2);
+    $('lvMu').textContent = isFinite(mu) ? fmtMu(mu) : '겔화';
+    const v = result || E.countVoids(st);
+    $('lvVoid').textContent = (v.big ?? 0) + ' + ' + (v.micro ?? 0) + (result ? ` · ${result.voidPct.toFixed(2)}%` : '');
+    $('camTag').textContent = phase === 'flow' ? `×${speed >= 10 ? Math.round(speed) : speed.toFixed(1)} 배속 재생` : '10 × 10 mm · 투과광';
+  }
+  let frame = 0;
+  function drawAll() { drawMachine(); drawCamera(); drawChart(); if (frame++ % 3 === 0) drawLive(); }
+
+  updatePredict(); resetSim(); setPhase('idle');
+  requestAnimationFrame(tick);
+  setTimeout(() => { if (!running && runNo === 0) $('run').click(); }, 700); // sample run at default conditions
+})();
+</script>
+
+</body>
+</html>
