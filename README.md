@@ -15,11 +15,10 @@
 | `dist/underfill_twin3d.html` | 3D 디지털 트윈 — 장비 구조와 공정 순서 자동 투어 (AI 음성 해설 영상의 원본) |
 | `archive/underfill_simulator_v1.html` | 중간고사 제출 v1 (Before 비교용) |
 
-온라인 데모 (브라우저에서 바로 열기):
-- 3D 디지털 트윈: https://claude.ai/artifact/VHi1W5c8mKpv7eG6D2XS7d
-- 유동 분석 시뮬레이터 v2: https://claude.ai/artifact/JKrTKdF5qAD18CaXBCoNkB
-
-> 온라인 데모에서는 CSV 내보내기 · 레시피 저장이 막혀 있다. 이 기능은 내려받은 HTML 파일에서 동작한다.
+온라인 데모 (설치 · 로그인 없이 브라우저에서 바로 열기, GitHub Pages):
+- 3D 디지털 트윈: https://hmin0720-maker.github.io/Flowsight-uf200/dist/underfill_twin3d.html
+- 유동 분석 시뮬레이터 v2: https://hmin0720-maker.github.io/Flowsight-uf200/dist/underfill_simulator_v2.html
+- 중간고사 v1 (비교용): https://hmin0720-maker.github.io/Flowsight-uf200/archive/underfill_simulator_v1.html
 
 ## 1. 장비 개요
 
