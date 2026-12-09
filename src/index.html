@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>언더필 유동 시뮬레이터 v2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Instrument console. Amber = epoxy, teal = theory/control, red = defects & alarms. */
+:root {
+  --bg: #E9EDEF; --panel: #FFFFFF; --panel-2: #F4F6F7; --ink: #13202B; --muted: #56636E; --line: #D0D8DC;
+  --amber: #B8700C; --amber-fill: #E9A23B; --teal: #1D6C77; --danger: #B23A2E; --danger-bg: #FBEDEB; --ok: #2E7D4F; --warnc: #A86A00;
+  --glass: #BFD6DE; --glass-edge: #6F8C99; --metal: #8C9AA3; --metal-dark: #4A5862; --screen: #0F1A21; --screen-ink: #D7E4E8;
+  --font-ui: 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  --font-data: 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+  --r: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E161C; --panel: #15212A; --panel-2: #1B2933; --ink: #E4EBEE; --muted: #94A5AF; --line: #2A3A45;
+    --amber: #F0AE4C; --amber-fill: #E9A23B; --teal: #58B7C2; --danger: #E3705F; --danger-bg: #3A1E1B; --ok: #5DBB83; --warnc: #E8B04A;
+    --glass: #3C5C69; --glass-edge: #7FA3B1; --metal: #5E6E78; --metal-dark: #3A4852; --screen: #070C10; --screen-ink: #D7E4E8;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E161C; --panel: #15212A; --panel-2: #1B2933; --ink: #E4EBEE; --muted: #94A5AF; --line: #2A3A45;
+  --amber: #F0AE4C; --amber-fill: #E9A23B; --teal: #58B7C2; --danger: #E3705F; --danger-bg: #3A1E1B; --ok: #5DBB83; --warnc: #E8B04A;
+  --glass: #3C5C69; --glass-edge: #7FA3B1; --metal: #5E6E78; --metal-dark: #3A4852; --screen: #070C10; --screen-ink: #D7E4E8;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-ui); font-size: 15px; line-height: 1.5; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 40px;
+}
+.wrap { max-width: 1360px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+h1 { font-size: clamp(22px, 3vw, 30px); font-weight: 900; letter-spacing: -0.5px; margin: 0; text-wrap: balance; }
+h1 small { font-family: var(--font-data); font-size: 14px; font-weight: 600; color: var(--teal); margin-left: 8px; letter-spacing: 0; }
+.sub { color: var(--muted); margin: 4px 0 0; max-width: 70ch; }
+.hdr-r { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.state { font-family: var(--font-data); font-weight: 600; font-size: 14px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); display: flex; align-items: center; gap: 8px; }
+.state i { width: 10px; height: 10px; border-radius: 50%; background: var(--metal); display: inline-block; }
+.state.run i { background: var(--ok); } .state.hold i { background: var(--amber-fill); } .state.alarm { border-color: var(--danger); color: var(--danger); } .state.alarm i { background: var(--danger); }
+.phases { display: flex; flex-wrap: wrap; gap: 6px; }
+.phase { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: var(--panel); }
+.phase.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.phase.done { color: var(--ink); }
+
+.alarm { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; border: 2px solid var(--danger); background: var(--danger-bg); border-radius: var(--r); padding: 12px 16px; }
+.alarm[hidden] { display: none; }
+.alarm .code { font-family: var(--font-data); font-weight: 600; color: var(--danger); font-size: 13px; }
+.alarm .ttl { font-weight: 900; font-size: 17px; color: var(--danger); }
+.alarm .det { font-size: 13px; color: var(--ink); }
+.alarm .det b { color: var(--danger); }
+.alarm .icon { width: 36px; height: 36px; border-radius: 50%; background: var(--danger); color: #fff; display: grid; place-items: center; font-weight: 900; font-size: 20px; }
+.alarm-r { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 130px; }
+.alarm-r .msg { font-size: 12px; color: var(--danger); max-width: 220px; }
+
+.main { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 16px; align-items: start; }
+.views { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; min-width: 0; }
+.card-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.card-h h2 { font-size: 14px; font-weight: 700; margin: 0; }
+.tag { font-family: var(--font-data); font-size: 12px; color: var(--muted); }
+canvas { display: block; width: 100%; height: auto; max-width: 100%; }
+#machine { aspect-ratio: 800 / 520; }
+#camera { aspect-ratio: 1 / 1; border-radius: 8px; }
+
+.panel { display: flex; flex-direction: column; gap: 14px; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); }
+.sec-t { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .5px; text-transform: uppercase; border-bottom: 1px solid var(--line); padding-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
+.ctrl { display: flex; flex-direction: column; gap: 4px; }
+.ctrl-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.ctrl label, .ctrl .lbl { font-weight: 700; font-size: 14px; }
+.val { font-family: var(--font-data); font-weight: 600; font-size: 17px; font-variant-numeric: tabular-nums; }
+.hint { font-size: 12px; color: var(--muted); }
+input[type=range] { width: 100%; accent-color: var(--amber); height: 26px; margin: 0; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg button { font: inherit; font-size: 13px; padding: 7px 4px; border: 0; background: var(--panel-2); color: var(--ink); cursor: pointer; border-left: 1px solid var(--line); }
+.seg button:first-child { border-left: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 700; }
+.seg button:disabled, input:disabled { opacity: 0.55; cursor: not-allowed; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.mini { font: inherit; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); cursor: pointer; }
+.mini:disabled { opacity: .5; cursor: not-allowed; }
+
+.predict { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.kv { background: var(--panel-2); border-radius: 8px; padding: 7px 10px; min-width: 0; }
+.kv .k { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kv .v { font-family: var(--font-data); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kv.bad .v { color: var(--danger); }
+.pf { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.pf li { display: grid; grid-template-columns: 18px 1fr; gap: 6px; align-items: start; }
+.pf li .ic { font-weight: 900; text-align: center; }
+.pf li.ok .ic { color: var(--ok); } .pf li.warn .ic { color: var(--warnc); } .pf li.fail .ic { color: var(--danger); }
+.pf li.warn span:last-child { color: var(--warnc); } .pf li.fail span:last-child { color: var(--danger); font-weight: 700; }
+.actions { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; }
+.btn { font: inherit; font-weight: 700; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); cursor: pointer; }
+.btn.primary { background: var(--amber-fill); border-color: var(--amber-fill); color: #1A1206; }
+.btn.estop { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn.estop[aria-pressed="true"] { background: #fff; color: var(--danger); box-shadow: inset 0 0 0 3px var(--danger); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.live { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.live .kv .v { font-size: 18px; }
+.row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.row3 { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 16px; }
+#tchart, #chart { aspect-ratio: 16 / 9; }
+#effects { aspect-ratio: 16 / 7; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.sw { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+.sw.dash { background: repeating-linear-gradient(90deg, currentColor 0 5px, transparent 5px 9px) !important; height: 2px; }
+.tabs { display: flex; gap: 4px; }
+.tabs button { font: inherit; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.fit { font-size: 13px; margin-top: 6px; font-family: var(--font-data); color: var(--ink); min-height: 1.5em; }
+
+.faults { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fault { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; background: var(--panel-2); border-radius: 8px; padding: 8px 10px; border: 1px solid transparent; cursor: pointer; }
+.fault:has(input:checked) { border-color: var(--danger); background: var(--danger-bg); }
+.fault input { margin-top: 3px; accent-color: var(--danger); width: 16px; height: 16px; }
+.fault b { font-size: 13px; display: block; }
+.fault span { font-size: 12px; color: var(--muted); }
+.fault-act { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.evlog { font-family: var(--font-data); font-size: 12px; height: 240px; overflow-y: auto; background: var(--panel-2); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+.evlog div { display: grid; grid-template-columns: 62px 1fr; gap: 8px; }
+.evlog .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+.evlog .lv-warn { color: var(--warnc); } .evlog .lv-alarm { color: var(--danger); font-weight: 600; } .evlog .lv-ok { color: var(--ok); }
+
+.tbl-wrap { overflow-x: auto; max-height: 320px; overflow-y: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+th { color: var(--muted); font-weight: 700; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
+th:first-child, td:first-child { text-align: left; }
+td.cond { text-align: left; font-family: var(--font-data); font-size: 12px; }
+.chip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid currentColor; }
+.chip.good { color: var(--ok); } .chip.mid { color: var(--warnc); } .chip.bad { color: var(--danger); }
+.empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
+.prog { height: 8px; background: var(--panel-2); border-radius: 99px; overflow: hidden; margin: 8px 0; }
+.prog i { display: block; height: 100%; width: 0; background: var(--teal); transition: width .2s; }
+.l9 { font-size: 12px; }
+.l9 td, .l9 th { padding: 4px 6px; }
+details { font-size: 13px; color: var(--muted); }
+details summary { cursor: pointer; font-weight: 700; color: var(--ink); }
+details ul { margin: 8px 0 0; padding-left: 18px; }
+
+@media (max-width: 1120px) {
+  .main { grid-template-columns: minmax(0, 1fr); }
+  .panel { position: static; }
+  .row2, .row3 { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 680px) {
+  .views { grid-template-columns: minmax(0, 1fr); }
+  .live { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .faults { grid-template-columns: minmax(0, 1fr); }
+  .alarm { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>언더필 유동 시뮬레이터<small>v2.0</small></h1>
+      <p class="sub">교육용 유동 가시화 디스펜서의 디지털 트윈입니다. 열해석 기반 PID 예열, 장비 상태머신과 3중 안전 보호, 정량 토출, 고장 주입, L9 실험계획 자동 실행을 지원합니다.</p>
+    </div>
+    <div class="hdr-r">
+      <div class="state" id="state"><i></i><span id="stateTxt">IDLE · 대기</span></div>
+      <div class="phases" id="phases" aria-label="장비 동작 단계">
+        <span class="phase" data-p="preheat">예열</span>
+        <span class="phase" data-p="stable">안정화</span>
+        <span class="phase" data-p="move">니들 이동</span>
+        <span class="phase" data-p="dispense">정량 도포</span>
+        <span class="phase" data-p="flow">모세관 충전</span>
+        <span class="phase" data-p="end">결과</span>
+      </div>
+    </div>
+  </header>
+
+  <section class="alarm" id="alarm" role="alert" hidden>
+    <div class="icon">!</div>
+    <div>
+      <div class="code" id="alCode"></div>
+      <div class="ttl" id="alTitle"></div>
+      <div class="det" id="alDet"></div>
+    </div>
+    <div class="alarm-r">
+      <button class="btn" id="reset" type="button">RESET</button>
+      <div class="msg" id="alMsg"></div>
+    </div>
+  </section>
+
+  <div class="main">
+    <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+      <div class="views">
+        <section class="card">
+          <div class="card-h"><h2>장비 측면도</h2><span class="tag" id="machineTag">대기</span></div>
+          <canvas id="machine" width="800" height="520" aria-label="데스크톱 디스펜서의 측면 단면 애니메이션"></canvas>
+        </section>
+        <section class="card">
+          <div class="card-h"><h2>상부 카메라 (투과광)</h2><span class="tag" id="camTag">10 × 10 mm</span></div>
+          <canvas id="camera" width="600" height="600" aria-label="유리 다이 아래 언더필 유동 평면 영상"></canvas>
+        </section>
+      </div>
+      <section class="card">
+        <div class="live">
+          <div class="kv"><div class="k">공정 시간 (충전)</div><div class="v" id="lvTime">0.0 s</div></div>
+          <div class="kv"><div class="k">충전율</div><div class="v" id="lvFill">0.0 %</div></div>
+          <div class="kv"><div class="k">현재 점도</div><div class="v" id="lvMu">–</div></div>
+          <div class="kv"><div class="k">보이드 (대형 + 미세)</div><div class="v" id="lvVoid">0 + 0</div></div>
+          <div class="kv" id="kvT"><div class="k">스테이지 온도 (Pt100)</div><div class="v" id="lvT">25.0 °C</div></div>
+          <div class="kv"><div class="k">히터 출력</div><div class="v" id="lvP">0 W</div></div>
+          <div class="kv" id="kvN"><div class="k">니들 온도</div><div class="v" id="lvN">25 °C</div></div>
+          <div class="kv" id="kvS"><div class="k">시린지 잔량</div><div class="v" id="lvS">1000 μL</div></div>
+        </div>
+      </section>
+    </div>
+
+    <aside class="panel card" aria-label="레시피와 운전">
+      <div class="sec-t">레시피<span><button class="mini" id="saveRecipe" type="button">저장</button> <button class="mini" id="loadRecipe" type="button">불러오기</button><input type="file" id="recipeFile" accept=".json,application/json" hidden></span></div>
+      <div class="ctrl">
+        <div class="ctrl-top"><label for="temp">기판 온도</label><span class="val" id="tempV">90 °C</span></div>
+        <input type="range" id="temp" min="25" max="150" step="5" value="90">
+        <span class="hint">점도를 바꾸는 가장 강한 변수. 양산 도포 구간 90–110 °C</span>
+      </div>
+      <div class="ctrl">
+        <div class="ctrl-top"><label for="press">주입 가압</label><span class="val" id="pressV">0.0 kPa</span></div>
+        <input type="range" id="press" min="0" max="20" step="0.5" value="0">
+        <span class="hint" id="pressHint">모세관 압력에 더해지는 보조 압력</span>
+      </div>
+      <div class="ctrl">
+        <span class="lbl" id="gapL">갭 높이</span>
+        <div class="seg" role="group" aria-labelledby="gapL" id="gap">
+          <button type="button" data-v="25">25 μm</button><button type="button" data-v="50" aria-pressed="true">50 μm</button><button type="button" data-v="100">100 μm</button>
+        </div>
+      </div>
+      <div class="ctrl">
+        <span class="lbl" id="patL">도포 패턴</span>
+        <div class="seg" role="group" aria-labelledby="patL" id="pat">
+          <button type="button" data-v="I" aria-pressed="true">I자 · 1변</button><button type="button" data-v="L">L자 · 2변</button><button type="button" data-v="U">U자 · 3변</button>
+        </div>
+      </div>
+      <div class="ctrl">
+        <span class="lbl" id="layL">범프 배열</span>
+        <div class="seg" role="group" aria-labelledby="layL" id="lay">
+          <button type="button" data-v="none">없음</button><button type="button" data-v="square" aria-pressed="true">정방</button><button type="button" data-v="stagger">엇갈림</button>
+        </div>
+      </div>
+      <div class="ctrl">
+        <div class="ctrl-top"><label for="vol">토출량</label><span class="val" id="volV">6.0 μL</span></div>
+        <input type="range" id="vol" min="1" max="20" step="0.1" value="6">
+        <div class="ctrl-top"><span class="hint" id="volHint"></span><button class="mini" id="volAuto" type="button">권장값</button></div>
+      </div>
+      <div class="ctrl">
+        <div class="ctrl-top"><label for="ntemp">니들 온도</label><span class="val" id="ntempV">80 °C</span></div>
+        <input type="range" id="ntemp" min="40" max="100" step="5" value="80">
+        <span class="hint">60 °C 미만이면 펌프 잠금 (시린지 압력 보호)</span>
+      </div>
+
+      <div class="sec-t">예측</div>
+      <div class="predict">
+        <div class="kv"><div class="k">점도 μ(T)</div><div class="v" id="pMu">–</div></div>
+        <div class="kv"><div class="k">모세관 압력</div><div class="v" id="pPc">–</div></div>
+        <div class="kv"><div class="k">충전 예측</div><div class="v" id="pFill">–</div></div>
+        <div class="kv"><div class="k">겔화 시간</div><div class="v" id="pGel">–</div></div>
+      </div>
+
+      <div class="sec-t">사전 점검</div>
+      <ul class="pf" id="preflight"></ul>
+
+      <div class="actions">
+        <button class="btn primary" id="run" type="button">실행</button>
+        <button class="btn" id="stop" type="button" disabled>중지</button>
+        <button class="btn estop" id="estop" type="button" aria-pressed="false" title="비상정지 (토글)">비상정지</button>
+      </div>
+    </aside>
+  </div>
+
+  <div class="row2">
+    <section class="card">
+      <div class="card-h"><h2>스테이지 온도 제어</h2><span class="tag" id="tTag">PI + 피드포워드 · 10 Hz</span></div>
+      <canvas id="tchart" width="800" height="450" aria-label="스테이지 온도와 히터 출력 그래프"></canvas>
+      <div class="legend">
+        <span><i class="sw" style="background:var(--danger)"></i>측정 온도 (Pt100)</span>
+        <span style="color:var(--ink)"><i class="sw dash"></i>설정 온도</span>
+        <span><i class="sw" style="background:var(--teal);opacity:.5"></i>히터 출력 (오른쪽 축)</span>
+        <span><i class="sw" style="background:var(--ok)"></i>±1 °C 안정 구간</span>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-h"><h2 id="chartTitle">충전율 – 시간</h2>
+        <div class="tabs" role="tablist"><button type="button" role="tab" id="tabFill" aria-selected="true">충전율–시간</button><button type="button" role="tab" id="tabX2" aria-selected="false">x²–t 분석</button></div>
+      </div>
+      <canvas id="chart" width="800" height="450" aria-label="충전율 대 시간 또는 선단 거리 제곱 대 시간 그래프"></canvas>
+      <div class="legend" id="chartLegend"></div>
+      <div class="fit" id="fitTxt"></div>
+    </section>
+  </div>
+
+  <div class="row2">
+    <section class="card">
+      <div class="card-h"><h2>고장 주입</h2><span class="tag">교육용 · 실제 장비의 고장 상황을 재현</span></div>
+      <div class="faults" id="faults">
+        <label class="fault"><input type="checkbox" data-f="door"><div><b>도어 열림</b><span>NC 접점 개방 → K1 차단, 구동 정지</span></div></label>
+        <label class="fault"><input type="checkbox" data-f="sensorOpen"><div><b>Pt100 단선</b><span>MAX31865 fault 비트 → 히터 차단</span></div></label>
+        <label class="fault"><input type="checkbox" data-f="mosfetShort"><div><b>히터 MOSFET 단락</b><span>PWM과 무관하게 100 W 출력</span></div></label>
+        <label class="fault"><input type="checkbox" data-f="mcuHang"><div><b>MCU 정지</b><span>제어 루프·소프트웨어 상한 정지</span></div></label>
+        <label class="fault"><input type="checkbox" data-f="comparatorFail"><div><b>과열 비교기 고장</b><span>170 °C 하드웨어 차단 불능</span></div></label>
+        <label class="fault"><input type="checkbox" data-f="needleFail"><div><b>니들 히터 고장</b><span>니들 승온 불가 → 펌프 잠금</span></div></label>
+        <label class="fault"><input type="checkbox" data-f="clog"><div><b>노즐 막힘</b><span>도포 중 플런저 부하 급증</span></div></label>
+        <label class="fault"><input type="checkbox" data-f="syringeLow"><div><b>시린지 잔량 부족</b><span>잔량을 4 μL로 설정</span></div></label>
+      </div>
+      <div class="fault-act">
+        <button class="btn" id="swapSyringe" type="button" style="padding:6px 12px;font-size:13px">시린지 교체 (1 mL)</button>
+        <button class="btn" id="swapFuse" type="button" style="padding:6px 12px;font-size:13px" disabled>온도 퓨즈 교체</button>
+        <button class="btn" id="clearFaults" type="button" style="padding:6px 12px;font-size:13px">고장 모두 해제</button>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-h"><h2>이벤트 · 알람 로그</h2><span class="tag" id="evTag">장비 시간 기준</span></div>
+      <div class="evlog" id="evlog" aria-live="polite"></div>
+    </section>
+  </div>
+
+  <div class="row3">
+    <section class="card">
+      <div class="card-h"><h2>L9 직교배열 실험 (보고서 7.2절)</h2><button class="btn" id="runL9" type="button" style="padding:6px 12px;font-size:13px">L9 자동 실행</button></div>
+      <p class="hint" style="margin:0">4인자 × 3수준을 9회로 실행해 주효과를 구합니다. 토출량은 갭별 권장값, 가압 0. 열·기구 동작은 생략하고 유동만 계산합니다.</p>
+      <div class="prog"><i id="l9prog"></i></div>
+      <div class="tbl-wrap" style="max-height:none">
+        <table class="l9"><thead><tr><th>#</th><th>A 온도</th><th>B 갭</th><th>C 패턴</th><th>D 배열</th><th>충전</th><th>보이드</th><th>판정</th></tr></thead><tbody id="l9body"></tbody></table>
+      </div>
+      <div class="card-h" style="margin-top:12px"><h2>주효과</h2><div class="tabs"><button type="button" id="efTime" aria-selected="true">충전 시간</button><button type="button" id="efVoid" aria-selected="false">보이드 면적</button></div></div>
+      <canvas id="effects" width="800" height="350" aria-label="L9 주효과 그래프"></canvas>
+      <div class="fit" id="efTxt"></div>
+    </section>
+    <section class="card">
+      <div class="card-h"><h2>실험 기록</h2><span><button class="mini" id="csv" type="button">CSV 내보내기</button> <button class="mini" id="clear" type="button">기록 지우기</button></span></div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>#</th><th style="text-align:left">조건 (T · P · 갭 · 패턴 · 배열 · 토출량)</th><th>충전</th><th>이론</th><th>보이드</th><th>면적</th><th>필렛</th><th>판정</th></tr></thead>
+          <tbody id="log"></tbody>
+        </table>
+        <p class="empty" id="logEmpty">아직 실행 기록이 없습니다. 조건을 정하고 실행을 누르면 결과가 여기에 쌓여 조건별로 비교할 수 있습니다.</p>
+      </div>
+      <details style="margin-top:10px">
+        <summary>모델 가정과 한계</summary>
+        <ul>
+          <li>유동: 칩 10 × 10 mm를 0.1 mm 격자로 나눈 Hele-Shaw 모세관 유동. 범프 없는 1변 도포에서 Washburn 해석해와 맞도록 보정</li>
+          <li>열: 보고서 5.1절 2차원 열해석에 맞춘 집중 용량 모델 (열용량 155 J/K, 정상 전력 23 W @ 90 °C · 51 W @ 150 °C). 예열 화면은 25배속</li>
+          <li>토출: 토출량의 85 %가 갭으로 들어가고 나머지는 입구 메니스커스와 필렛을 이룬다고 가정. 펌프 분해능 5.6 nL/스텝</li>
+          <li>점도: 25 °C 50 Pa·s, 130 °C까지 약 1000배 감소하는 Arrhenius 형. 경화: 150 °C 겔화 240 s (가정값)</li>
+          <li>레이싱·기포 포획 계수와 판정 기준(보이드 0.5 % / 2 %, 필렛 0.1–0.9)은 실습 비교용 가정값</li>
+        </ul>
+      </details>
+    </section>
+  </div>
+</div>
+
+<script src="engine.js"></script>
+<script src="thermal.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
