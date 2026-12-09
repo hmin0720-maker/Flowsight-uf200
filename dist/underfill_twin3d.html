@@ -121,6 +121,31 @@ body.rec *, body.rec *::before { transition: none !important; }
   .ctrl { gap: 6px; } button { padding: 8px 12px; font-size: 13px; }
   #intro .card { width: calc(100% - 32px); }
 }
+@media (max-width: 600px) {
+  #brand { left: 12px; top: 10px; gap: 10px; } #brand .logo { width: 34px; height: 34px; font-size: 12px; border-radius: 9px; }
+  #brand .t1 { display: none; } #brand .t2 { font-size: 15px; margin: 0; }
+  #hud { left: 12px; right: 12px; width: auto; top: 54px; gap: 8px; }
+  #hud .card { padding: 9px 12px; border-radius: 12px; }
+  #hud .card > .row:first-child { position: absolute; right: 12px; top: 9px; }
+  #hud .card > .row:nth-child(2) { margin-top: 0 !important; padding-right: 64px; }
+  .big { font-size: 26px; } .big small { font-size: 13px; }
+  #tset { font-size: 15px !important; }
+  #hud .lab { font-size: 11px; }
+  #hud .card > .lab, #hud .card > .bar { display: none; }
+  .kv { margin-top: 6px; gap: 6px; } .kv div { padding: 5px 8px; border-radius: 8px; } .kv b { font-size: 14px; } .kv span { font-size: 10.5px; }
+  .chip { font-size: 11.5px; padding: 3px 9px; } .warp { display: none; }
+  #info { left: 12px; right: 12px; bottom: 12px; padding: 10px 10px 10px; border-radius: 12px; }
+  #info .ctrl { margin-top: 0; gap: 6px; }
+  #spd, #info .sp { display: none !important; }
+  #info button { padding: 8px 10px; font-size: 13px; }
+  #scn { width: 100%; } #scn button { flex: 1; padding: 7px 4px; font-size: 12.5px; }
+  #bStart, #bTour { flex: 1; }
+  #cap { left: 12px; right: 12px; bottom: 116px; font-size: 14px; padding: 6px 12px; }
+  .mk .dot { width: 26px; height: 26px; font-size: 12px; border-width: 2px; }
+  .mk .lb { font-size: 12px; padding: 4px 8px; }
+  #alarm { top: 54px; width: calc(100% - 24px); padding: 10px 14px; } #alarm b { font-size: 15px; } #alarm span { font-size: 12.5px; }
+  #intro .card { padding: 22px 20px; } #intro h2 { font-size: 22px; } #intro p { font-size: 14px; }
+}
 </style>
 </head>
 <body>
@@ -856,6 +881,7 @@ const POSE = {
   end: { t: () => v3([20, 16, 0]), r: 185, az: 28, el: 20 },
   result: { t: () => v3([0, 10.62, G.dieZ]), r: 4.4, az: 12, el: 72 },
 };
+let RS = 1;
 const cam = { t: v3([14, 18, 0]), r: 175, az: 18, el: 20, fly: null, drift: 0, live: null };
 function setPose(p) { cam.t.copy(p.t()); cam.r = p.r; cam.az = p.az; cam.el = p.el; cam.live = p; }
 function fly(name, dur = 2.4, drift = 0) {
@@ -879,7 +905,7 @@ function updateCam(dt) {
     cam.az += cam.drift * dt;
   }
   const ce = Math.cos(cam.el * DEG);
-  camera.position.set(cam.t.x + cam.r * ce * Math.sin(cam.az * DEG), cam.t.y + cam.r * Math.sin(cam.el * DEG), cam.t.z + cam.r * ce * Math.cos(cam.az * DEG));
+  const R = cam.r * RS; camera.position.set(cam.t.x + R * ce * Math.sin(cam.az * DEG), cam.t.y + R * Math.sin(cam.el * DEG), cam.t.z + R * ce * Math.cos(cam.az * DEG));
   camera.lookAt(cam.t);
   // the front door fades when the camera is inside or right behind it
   door.material.opacity = camera.position.z < FR.z + 6 && Math.abs(camera.position.x) < FR.x ? 0.0 : 0.10;
@@ -1176,7 +1202,9 @@ $('bGoTour').onclick = () => startTour();
 function resize() {
   const w = REC ? 1920 : window.innerWidth, h = REC ? 1080 : window.innerHeight;
   renderer.setSize(w, h, false); canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
-  camera.aspect = w / h; camera.updateProjectionMatrix();
+  camera.aspect = w / h; const port = w / h < 1; camera.fov = port ? 58 : 38; RS = port ? 1.25 : 1;
+  if (port) camera.setViewOffset(w, h, 0, -h * 0.06, w, h); else camera.clearViewOffset();
+  camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize); resize();
 let hmiAcc = 1, uiAcc = 1;
